@@ -32,6 +32,7 @@ public:
         int startChar = 1;
         int endChar = 8;
         BoardFieldRule::Alignment alignment = BoardFieldRule::Alignment::Right;
+        QString slot; // raw-text mode (setRawText) only - the rule's slot
         QString text;
     };
 
@@ -50,6 +51,27 @@ public:
     // 10fps -> tenths). An event-driven change therefore reaches the board
     // within one tick rather than instantly, which is the point.
     void setUpdateRateFps(int fps);
+
+    // Digits-only boards (HL960 - 7-segment flip digits, '0'-'9' and space):
+    // ':' '.' ',' are removed from every text BEFORE it is aligned and fitted
+    // to the field (the separators are fixed on the board, so the field width
+    // is the number of digits), any other character becomes a space. Trailing
+    // spaces stay: a running time "1:02.  " (1 fps) / "1:02.1 " (10 fps) goes
+    // out as "102  " / "1021 ", aligned with a finish time "10235".
+    void setDigitsOnly(bool digitsOnly) { m_digitsOnly = digitsOnly; }
+
+    // Slot boards ("LED panel (JSON)" - dispLedPanelJson): a rule is keyed by
+    // its slot name instead of line/startChar/endChar, and its text goes out
+    // as resolved - prefix + content + suffix, no padding, no cutting to a
+    // width, no contentStartChar, no character scrolling (the panel scrolls
+    // by pixels itself). A running time keeps its trailing spaces in place of
+    // the missing digits ("1:02.  " at 1 fps, "1:02.3 " at 10 fps), so on a
+    // right-aligned time area its digits stay where the finish time "1:02.35"
+    // puts them (Mako 2026-12-13) - the panel draws a space as wide as a digit. Every slot of the active program is in
+    // every fieldsChanged: an inactive rule gives "" unless an active rule
+    // fills the same slot; of several active rules the last one wins. Rules
+    // without a slot are skipped.
+    void setRawText(bool rawText) { m_rawText = rawText; }
 
     // UI-only: evaluates a single rule against the engine's current live
     // state, independent of which program (Timing/Outside-timing) is
@@ -70,6 +92,10 @@ public slots:
     void onTimingModeChanged(bool timing);
 
 signals:
+    // Emitted from the tick right before fieldsChanged whenever the active
+    // program (Timing / Outside-timing) differs from the last one emitted -
+    // also on the first tick.
+    void timingProgramChanged(bool timing);
     void fieldsChanged(const QVector<BoardProgramEngine::RenderedField> &fields);
 
 private slots:
@@ -107,4 +133,9 @@ private:
 
     QTimer *m_tickTimer;
     int m_updateRateFps = 10;
+    bool m_digitsOnly = false;
+    bool m_rawText = false;
+    int m_lastEmittedTiming = -1;
+
+    QString boardText(const BoardFieldRule &rule) const;
 };

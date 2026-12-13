@@ -53,6 +53,7 @@ private:
     QTimer* m_timer;
     QJsonObject m_state;
     int m_precision = 2;
+    bool m_totalOfRuns = true; // final ranking = total of the runs (event.type.finalRanking)
     QHash<int, QJsonObject> m_totalByBib; // rows of the total ranking (group ranks for the live lists)
     QHash<int, QJsonObject> m_prevByBib;  // rows of the ranking before the current run (its runs for the live lists)
 };

@@ -15,6 +15,9 @@ CompetitorRef competitorRefFromJson(const QJsonObject &obj)
     ref.bib = obj.value(QStringLiteral("bib")).toInt();
     ref.firstName = obj.value(QStringLiteral("firstName")).toString();
     ref.lastName = obj.value(QStringLiteral("lastName")).toString();
+    ref.name = obj.value(QStringLiteral("name")).toString();
+    if (ref.name.isEmpty()) // older OpenSkiPro2 / recordings without "name"
+        ref.name = QStringList{ref.lastName, ref.firstName}.join(QLatin1Char(' ')).trimmed();
     ref.category = obj.value(QStringLiteral("category")).toString();
     ref.nation = obj.value(QStringLiteral("nation")).toString();
     ref.club = obj.value(QStringLiteral("club")).toString();
@@ -40,6 +43,7 @@ BoardContentController::BoardContentController(RaceModel *model, QObject *parent
     connect(m_holdTimer, &QTimer::timeout, this, &BoardContentController::advanceQueue);
 
     connect(m_model, &RaceModel::liveChanged, this, &BoardContentController::rebuild);
+    connect(m_model, &RaceModel::interHoldChanged, this, &BoardContentController::rebuild);
     connect(m_model, &RaceModel::competitorEvent, this, &BoardContentController::onCompetitorEvent);
     connect(m_model, &RaceModel::resourceChanged, this, [this](const QString &name) {
         // grouped rankings arrive after the competitor event of the same change
@@ -106,6 +110,19 @@ void BoardContentController::rebuild()
         OnCourseSubject subject;
         subject.competitor = competitorRefFromJson(obj.value(QStringLiteral("competitor")).toObject());
         subject.startDtMs = obj.value(QStringLiteral("startDayMs")).toInteger();
+        for (const QJsonValue &iv : obj.value(QStringLiteral("inter")).toArray()) {
+            const QJsonObject in = iv.toObject();
+            if (!in.value(QStringLiteral("timeMs")).isDouble() || !in.value(QStringLiteral("dayMs")).isDouble())
+                continue;
+            const qint64 dayMs = in.value(QStringLiteral("dayMs")).toInteger();
+            if (dayMs < subject.interDtMs)
+                continue;
+            subject.interMs = in.value(QStringLiteral("timeMs")).toInteger();
+            subject.interDtMs = dayMs;
+            subject.interText = in.value(QStringLiteral("time")).toString();
+            subject.interTotalText = in.value(QStringLiteral("total")).toObject().value(QStringLiteral("time")).toString();
+            subject.holdUntilDtMs = m_model->interHoldMs() > 0 ? dayMs + m_model->interHoldMs() : -1;
+        }
         const QJsonObject previous = obj.value(QStringLiteral("previous")).toObject();
         if (!previous.isEmpty()) {
             RunInfo prior;

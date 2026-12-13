@@ -11,6 +11,8 @@
 #include "core/RaceModel.h"
 #include "displaydriver.h"
 #include "ui/UiHelpers.h"
+#include "disphl960driver.h"
+#include "displedpaneljsondriver.h"
 #include "dispthdis08driver.h"
 #include "dispvolaboardprodriver.h"
 
@@ -153,6 +155,138 @@ QVector<BoardFieldRule> defaultOutsideTimingRules()
     return rules;
 }
 
+// HL960: 6 digits per line (m ss hh, like SkiAlp Pro's default: line 1,
+// characters 1-6, right) - the running time on line 1 ...
+QVector<BoardFieldRule> defaultHl960TimingRules()
+{
+    QVector<BoardFieldRule> rules = defaultTimingRules();
+    rules.resize(1);
+    rules[0].endChar = 6;
+    return rules;
+}
+
+// ... and the time of day as HHmmss outside timing.
+QVector<BoardFieldRule> defaultHl960OutsideTimingRules()
+{
+    QVector<BoardFieldRule> rules = defaultOutsideTimingRules();
+    rules[0].endChar = 6;
+    rules[0].dateTimeFormat = QStringLiteral("HHmmss");
+    return rules;
+}
+
+// "LED panel (JSON)" (LedPanel of the colorlight-led-panel project): rules
+// name a slot instead of a line/character position, see
+// DispLedPanelJsonDriver and BoardProgramEngine::setRawText().
+const QString kLedPanelJson = QStringLiteral("dispLedPanelJson");
+
+bool isSlotBoard(const QString &driverType)
+{
+    return driverType == kLedPanelJson;
+}
+
+// Slot name a rule gets when a board becomes a LED panel or a rule is saved
+// without one - from what the rule shows.
+QString autoSlot(const BoardFieldRule &rule)
+{
+    switch (rule.contentType) {
+    case BoardFieldRule::ContentType::Field:
+        switch (rule.fieldName) {
+        case BoardFieldRule::FieldName::Bib:
+            return QStringLiteral("bib");
+        case BoardFieldRule::FieldName::Name:
+        case BoardFieldRule::FieldName::LastName:
+            return QStringLiteral("name");
+        case BoardFieldRule::FieldName::FirstName:
+            return QStringLiteral("firstName");
+        case BoardFieldRule::FieldName::Club:
+            return QStringLiteral("club");
+        case BoardFieldRule::FieldName::Nation:
+            return QStringLiteral("nation");
+        case BoardFieldRule::FieldName::Category:
+            return QStringLiteral("category");
+        case BoardFieldRule::FieldName::Year:
+            return QStringLiteral("year");
+        case BoardFieldRule::FieldName::Sex:
+            return QStringLiteral("sex");
+        }
+        break;
+    case BoardFieldRule::ContentType::RunningTime:
+        return QStringLiteral("time");
+    case BoardFieldRule::ContentType::Rank:
+        return QStringLiteral("rank");
+    case BoardFieldRule::ContentType::StatusText:
+        return QStringLiteral("status");
+    case BoardFieldRule::ContentType::Date:
+        return QStringLiteral("date");
+    case BoardFieldRule::ContentType::DayTime:
+        return QStringLiteral("clock");
+    case BoardFieldRule::ContentType::Text:
+        return QStringLiteral("text");
+    }
+    return QStringLiteral("text");
+}
+
+void fillMissingSlots(QVector<BoardFieldRule> &rules)
+{
+    for (BoardFieldRule &rule : rules) {
+        if (rule.slot.trimmed().isEmpty())
+            rule.slot = autoSlot(rule);
+    }
+}
+
+BoardFieldRule slotRule(const QString &slot, BoardFieldRule::Scope scope, BoardFieldRule::ContentType type,
+                        BoardFieldRule::Trigger trigger, int durationSec)
+{
+    BoardFieldRule rule;
+    rule.slot = slot;
+    rule.scope = scope;
+    rule.contentType = type;
+    rule.trigger = trigger;
+    rule.durationSec = durationSec;
+    return rule;
+}
+
+// LED panel minimum: on course bib + name + running time; after a finish
+// (Result hold) bib + name + time + rank of the finisher; after a DNF/DNS
+// bib + name + status and the time slot blanked. Later rules win a slot.
+QVector<BoardFieldRule> defaultLedPanelTimingRules()
+{
+    using R = BoardFieldRule;
+    QVector<BoardFieldRule> rules;
+    R bib = slotRule(QStringLiteral("bib"), R::Scope::OnCourse, R::ContentType::Field, R::Trigger::Continuous, 5);
+    R name = slotRule(QStringLiteral("name"), R::Scope::OnCourse, R::ContentType::Field, R::Trigger::Continuous, 5);
+    name.fieldName = R::FieldName::Name;
+    R time = slotRule(QStringLiteral("time"), R::Scope::OnCourse, R::ContentType::RunningTime, R::Trigger::Continuous, 5);
+    rules << bib << name << time;
+
+    const auto overlay = [](R rule, R::Trigger trigger, int durationSec) {
+        rule.scope = R::Scope::LastFinish;
+        rule.trigger = trigger;
+        rule.durationSec = durationSec;
+        return rule;
+    };
+    R rank = slotRule(QStringLiteral("rank"), R::Scope::LastFinish, R::ContentType::Rank, R::Trigger::AfterFinish, 10);
+    rules << overlay(bib, R::Trigger::AfterFinish, 10) << overlay(name, R::Trigger::AfterFinish, 10)
+          << overlay(time, R::Trigger::AfterFinish, 10) << rank;
+
+    for (const R::Trigger trigger : {R::Trigger::AfterDnf, R::Trigger::AfterDns}) {
+        R status = slotRule(QStringLiteral("status"), R::Scope::LastFinish, R::ContentType::StatusText, trigger, 5);
+        R noTime = slotRule(QStringLiteral("time"), R::Scope::LastFinish, R::ContentType::Text, trigger, 5);
+        rules << overlay(bib, trigger, 5) << overlay(name, trigger, 5) << noTime << status;
+    }
+    return rules;
+}
+
+QVector<BoardFieldRule> defaultLedPanelOutsideTimingRules()
+{
+    using R = BoardFieldRule;
+    R clock = slotRule(QStringLiteral("clock"), R::Scope::OnCourse, R::ContentType::DayTime, R::Trigger::Continuous, 5);
+    clock.dateTimeFormat = QStringLiteral("HH:mm:ss");
+    R date = slotRule(QStringLiteral("date"), R::Scope::OnCourse, R::ContentType::Date, R::Trigger::Continuous, 5);
+    date.dateTimeFormat = QStringLiteral("dd.MM.yyyy");
+    return {clock, date};
+}
+
 // Maps DisplayConfig::driverType (the persisted key) to what's shown in the
 // "Add display" Type combo / Displays table.
 QString driverTypeLabel(const QString &driverType)
@@ -161,6 +295,10 @@ QString driverTypeLabel(const QString &driverType)
         return QStringLiteral("VolaScoreBoard-Pro");
     if (driverType == QStringLiteral("thdis08"))
         return QStringLiteral("THDIS08");
+    if (driverType == QStringLiteral("hl960"))
+        return QStringLiteral("HL960");
+    if (driverType == kLedPanelJson)
+        return QStringLiteral("LED panel (JSON)");
     return driverType;
 }
 
@@ -177,6 +315,8 @@ bool editDisplayConfigDialog(QWidget *parent, const QString &title, DisplayConfi
     auto *typeCombo = new QComboBox(&dialog);
     typeCombo->addItem(driverTypeLabel(QStringLiteral("dispVolaBoardPro")), QStringLiteral("dispVolaBoardPro"));
     typeCombo->addItem(driverTypeLabel(QStringLiteral("thdis08")), QStringLiteral("thdis08"));
+    typeCombo->addItem(driverTypeLabel(QStringLiteral("hl960")), QStringLiteral("hl960"));
+    typeCombo->addItem(driverTypeLabel(kLedPanelJson), kLedPanelJson);
     typeCombo->setCurrentIndex(qMax(0, typeCombo->findData(config.driverType)));
 
     auto *nameEdit = new QLineEdit(config.name, &dialog);
@@ -204,6 +344,22 @@ bool editDisplayConfigDialog(QWidget *parent, const QString &title, DisplayConfi
     form->addRow(QStringLiteral("Update rate:"), updateRateCombo);
     form->addRow(QStringLiteral("Brightness:"), brightnessSpin);
     form->addRow(QStringLiteral("Active:"), activeCheck);
+
+    // HL960 has no brightness in its protocol, the LED panel sets its own
+    const auto updateBrightnessEnabled = [typeCombo, brightnessSpin]() {
+        const QString type = typeCombo->currentData().toString();
+        brightnessSpin->setEnabled(type != QStringLiteral("hl960") && type != kLedPanelJson);
+    };
+    // the LED panel listens on 5002 by default
+    QObject::connect(typeCombo, &QComboBox::currentIndexChanged, &dialog, [typeCombo, portSpin]() {
+        const bool led = typeCombo->currentData().toString() == kLedPanelJson;
+        if (led && portSpin->value() == 5000)
+            portSpin->setValue(DispLedPanelJsonDriver::kDefaultPort);
+        else if (!led && portSpin->value() == DispLedPanelJsonDriver::kDefaultPort)
+            portSpin->setValue(5000);
+    });
+    QObject::connect(typeCombo, &QComboBox::currentIndexChanged, &dialog, updateBrightnessEnabled);
+    updateBrightnessEnabled();
 
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
     QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
@@ -256,9 +412,10 @@ QString ruleDetailSummary(const BoardFieldRule &rule)
 }
 
 // One rule's row in an "Edit lines" tab's table.
-void writeLineRow(QTableWidget *table, int row, const BoardFieldRule &rule, int finishHoldSec, int otherHoldSec)
+void writeLineRow(QTableWidget *table, int row, const BoardFieldRule &rule, int finishHoldSec, int otherHoldSec,
+                  bool slotMode)
 {
-    table->setItem(row, 0, new QTableWidgetItem(QString::number(rule.line)));
+    table->setItem(row, 0, new QTableWidgetItem(slotMode ? rule.slot : QString::number(rule.line)));
     table->setItem(row, 1, new QTableWidgetItem(QStringLiteral("%1-%2").arg(rule.startChar).arg(rule.endChar)));
     table->setItem(row, 2, new QTableWidgetItem(alignmentLabel(rule.alignment)));
     table->setItem(row, 3, new QTableWidgetItem(scopeLabel(rule.scope)));
@@ -292,11 +449,25 @@ void writeLineRow(QTableWidget *table, int row, const BoardFieldRule &rule, int 
 // false (rule left untouched) if cancelled. finishHoldSec/otherHoldSec are
 // the app-wide Result hold settings, just for the warning below Start/
 // Duration - they're not editable from here.
-bool editLineRuleDialog(QWidget *parent, BoardFieldRule &rule, int finishHoldSec, int otherHoldSec)
+bool editLineRuleDialog(QWidget *parent, BoardFieldRule &rule, int finishHoldSec, int otherHoldSec,
+                        bool slotMode)
 {
     QDialog sub(parent);
-    sub.setWindowTitle(QStringLiteral("Line"));
+    sub.setWindowTitle(slotMode ? QStringLiteral("Slot") : QStringLiteral("Line"));
     auto *form = new QFormLayout(&sub);
+
+    // LED panel (JSON): a named slot instead of line/characters/alignment
+    auto *slotCombo = new QComboBox(&sub);
+    slotCombo->setEditable(true);
+    slotCombo->addItems({QStringLiteral("bib"), QStringLiteral("name"), QStringLiteral("time"), QStringLiteral("rank"),
+                         QStringLiteral("status"), QStringLiteral("club"), QStringLiteral("clock"),
+                         QStringLiteral("date")});
+    slotCombo->setCurrentText(rule.slot);
+    slotCombo->setToolTip(QStringLiteral("Name of the area on the LED panel - any name, the LED panel binds its own "
+                                         "area to it. Left empty, a name is derived from the content (bib, name, "
+                                         "time, rank, status, clock, ...). Of several active rules writing the same "
+                                         "slot the last one in the list wins."));
+    form->addRow(QStringLiteral("Slot:"), slotCombo);
 
     auto *lineSpin = new QSpinBox(&sub);
     lineSpin->setRange(1, 64);
@@ -374,6 +545,12 @@ bool editLineRuleDialog(QWidget *parent, BoardFieldRule &rule, int finishHoldSec
                        "offset, start from the first character), unlike Characters above which is 1-based - they "
                        "count different things (an offset vs. a position) so aren't meant to line up."));
     form->addRow(QStringLiteral("Content start char:"), contentStartCharSpin);
+
+    form->setRowVisible(slotCombo, slotMode);
+    form->setRowVisible(lineSpin, !slotMode);
+    form->setRowVisible(charsRow, !slotMode);
+    form->setRowVisible(alignCombo, !slotMode);
+    form->setRowVisible(contentStartCharSpin, !slotMode);
 
     auto *dateTimeFormatLabelWidget = new QLabel(QStringLiteral("Date/time format:"), &sub);
     auto *dateTimeFormatEdit = new QLineEdit(rule.dateTimeFormat, &sub);
@@ -493,6 +670,11 @@ bool editLineRuleDialog(QWidget *parent, BoardFieldRule &rule, int finishHoldSec
     rule.trigger = triggerFromLabel(triggerCombo->currentText());
     rule.startOffsetSec = startSpin->value();
     rule.durationSec = durationSpin->value();
+    if (slotMode) {
+        rule.slot = slotCombo->currentText().trimmed();
+        if (rule.slot.isEmpty())
+            rule.slot = autoSlot(rule);
+    }
     return true;
 }
 
@@ -501,7 +683,7 @@ bool editLineRuleDialog(QWidget *parent, BoardFieldRule &rule, int finishHoldSec
 // `rules` must outlive the returned widget (kept alive by the same
 // QDialog::exec() call that owns it).
 QWidget *buildLineProgramEditor(QDialog *dialogParent, BoardProgramEngine *engine, bool isTimingProgram,
-                                 QVector<BoardFieldRule> &rules, int finishHoldSec, int otherHoldSec)
+                                 QVector<BoardFieldRule> &rules, int finishHoldSec, int otherHoldSec, bool slotMode)
 {
     auto *tab = new QWidget(dialogParent);
     auto *layout = new QVBoxLayout(tab);
@@ -511,15 +693,20 @@ QWidget *buildLineProgramEditor(QDialog *dialogParent, BoardProgramEngine *engin
                                        QStringLiteral("Scope"), QStringLiteral("Content"), QStringLiteral("Detail"),
                                        QStringLiteral("Affix"), QStringLiteral("Trigger"), QStringLiteral("Start (s)"),
                                        QStringLiteral("Duration (s)"), QStringLiteral("Current text")});
+    if (slotMode) {
+        table->setHorizontalHeaderItem(0, new QTableWidgetItem(QStringLiteral("Slot")));
+        table->setColumnHidden(1, true);
+        table->setColumnHidden(2, true);
+    }
     table->horizontalHeader()->setStretchLastSection(true);
     table->setSelectionBehavior(QAbstractItemView::SelectRows);
     table->setEditTriggers(QAbstractItemView::NoEditTriggers);
     layout->addWidget(table);
 
-    auto refreshTable = [table, &rules, finishHoldSec, otherHoldSec]() {
+    auto refreshTable = [table, &rules, finishHoldSec, otherHoldSec, slotMode]() {
         table->setRowCount(rules.size());
         for (int i = 0; i < rules.size(); ++i)
-            writeLineRow(table, i, rules.at(i), finishHoldSec, otherHoldSec);
+            writeLineRow(table, i, rules.at(i), finishHoldSec, otherHoldSec, slotMode);
     };
     refreshTable();
     table->resizeColumnsToContents();
@@ -564,18 +751,18 @@ QWidget *buildLineProgramEditor(QDialog *dialogParent, BoardProgramEngine *engin
     layout->addLayout(buttonsRow);
 
     QObject::connect(newButton, &QPushButton::clicked, tab,
-                      [dialogParent, &rules, refreshTable, applyRules, finishHoldSec, otherHoldSec]() {
+                      [dialogParent, &rules, refreshTable, applyRules, finishHoldSec, otherHoldSec, slotMode]() {
                           BoardFieldRule rule;
-                          if (editLineRuleDialog(dialogParent, rule, finishHoldSec, otherHoldSec)) {
+                          if (editLineRuleDialog(dialogParent, rule, finishHoldSec, otherHoldSec, slotMode)) {
                               rules.append(rule);
                               refreshTable();
                               applyRules();
                           }
                       });
-    auto editRow = [dialogParent, table, &rules, refreshTable, applyRules, finishHoldSec, otherHoldSec](int r) {
+    auto editRow = [dialogParent, table, &rules, refreshTable, applyRules, finishHoldSec, otherHoldSec, slotMode](int r) {
         if (r < 0 || r >= rules.size())
             return;
-        if (editLineRuleDialog(dialogParent, rules[r], finishHoldSec, otherHoldSec)) {
+        if (editLineRuleDialog(dialogParent, rules[r], finishHoldSec, otherHoldSec, slotMode)) {
             refreshTable();
             applyRules();
         }
@@ -585,12 +772,12 @@ QWidget *buildLineProgramEditor(QDialog *dialogParent, BoardProgramEngine *engin
     QObject::connect(table, &QTableWidget::cellDoubleClicked, tab,
                       [editRow](int row, int /*column*/) { editRow(row); });
     QObject::connect(copyButton, &QPushButton::clicked, tab,
-                      [dialogParent, table, &rules, refreshTable, applyRules, finishHoldSec, otherHoldSec]() {
+                      [dialogParent, table, &rules, refreshTable, applyRules, finishHoldSec, otherHoldSec, slotMode]() {
                           const int r = table->currentRow();
                           if (r < 0 || r >= rules.size())
                               return;
                           BoardFieldRule rule = rules.at(r);
-                          if (editLineRuleDialog(dialogParent, rule, finishHoldSec, otherHoldSec)) {
+                          if (editLineRuleDialog(dialogParent, rule, finishHoldSec, otherHoldSec, slotMode)) {
                               rules.append(rule);
                               refreshTable();
                               applyRules();
@@ -635,6 +822,10 @@ DisplayDriver *makeDriver(const DisplayConfig &config, QObject *parent)
 {
     if (config.driverType == QStringLiteral("thdis08"))
         return new DispThdis08Driver(config.name, config.host, config.port, parent);
+    if (config.driverType == QStringLiteral("hl960"))
+        return new DispHl960Driver(config.name, config.host, config.port, parent);
+    if (config.driverType == kLedPanelJson)
+        return new DispLedPanelJsonDriver(config.name, config.host, config.port, parent);
     return new DispVolaBoardProDriver(config.name, config.host, config.port, parent);
 }
 
@@ -742,9 +933,12 @@ void ScoreboardModule::startDisplay(int i)
 
     auto *engine = new BoardProgramEngine(this);
     engine->setUpdateRateFps(config.updateRateFps);
+    engine->setDigitsOnly(config.driverType == QStringLiteral("hl960"));
+    engine->setRawText(isSlotBoard(config.driverType));
     engine->setTimingRules(config.timingFields);
     engine->setOutsideTimingRules(config.outsideTimingFields);
     feedEngine(engine, m_content, model());
+    connect(engine, &BoardProgramEngine::timingProgramChanged, driver, &DisplayDriver::setTimingProgram);
     connect(engine, &BoardProgramEngine::fieldsChanged, driver, &DisplayDriver::updateFields);
 
     m_drivers[i] = driver;
@@ -908,8 +1102,16 @@ void ScoreboardModule::addDisplay()
     config.port = 5000;
     if (!editDisplayConfigDialog(m_table, tr("Add display"), config))
         return;
-    config.timingFields = defaultTimingRules();
-    config.outsideTimingFields = defaultOutsideTimingRules();
+    if (config.driverType == QStringLiteral("hl960")) {
+        config.timingFields = defaultHl960TimingRules();
+        config.outsideTimingFields = defaultHl960OutsideTimingRules();
+    } else if (isSlotBoard(config.driverType)) {
+        config.timingFields = defaultLedPanelTimingRules();
+        config.outsideTimingFields = defaultLedPanelOutsideTimingRules();
+    } else {
+        config.timingFields = defaultTimingRules();
+        config.outsideTimingFields = defaultOutsideTimingRules();
+    }
     m_configs.append(config);
     m_drivers.append(nullptr);
     m_engines.append(nullptr);
@@ -942,6 +1144,11 @@ void ScoreboardModule::editDisplay()
     DisplayConfig config = m_configs.at(row);
     if (!editDisplayConfigDialog(m_table, tr("Edit display - %1").arg(config.name), config))
         return;
+    // became a LED panel: every rule needs a slot, derived from its content
+    if (isSlotBoard(config.driverType)) {
+        fillMissingSlots(config.timingFields);
+        fillMissingSlots(config.outsideTimingFields);
+    }
     m_configs[row] = config;
     // a new driver for any change of the target (simplest and always right)
     if (m_running) {
@@ -959,12 +1166,15 @@ void ScoreboardModule::editLines()
         QMessageBox::information(m_table, tr("No display selected"), tr("Select a display in the list first."));
         return;
     }
+    const bool slotMode = isSlotBoard(m_configs.at(row).driverType);
     // the preview needs an engine: the running one, or a temporary one fed with the live state
     BoardProgramEngine *engine = m_engines.value(row);
     std::unique_ptr<BoardProgramEngine> temporary;
     if (!engine) {
         temporary = std::make_unique<BoardProgramEngine>();
         engine = temporary.get();
+        engine->setDigitsOnly(m_configs.at(row).driverType == QStringLiteral("hl960"));
+        engine->setRawText(slotMode);
         feedEngine(engine, m_content, model());
     }
     const QVector<BoardFieldRule> originalTiming = m_configs.at(row).timingFields;
@@ -988,8 +1198,8 @@ void ScoreboardModule::editLines()
     const int finishHoldSec = m_content->finishHoldMs() / 1000;
     const int otherHoldSec = m_content->otherHoldMs() / 1000;
     auto *tabs = new QTabWidget(&dialog);
-    tabs->addTab(buildLineProgramEditor(&dialog, engine, true, timingRules, finishHoldSec, otherHoldSec), tr("Timing"));
-    tabs->addTab(buildLineProgramEditor(&dialog, engine, false, outsideRules, finishHoldSec, otherHoldSec),
+    tabs->addTab(buildLineProgramEditor(&dialog, engine, true, timingRules, finishHoldSec, otherHoldSec, slotMode), tr("Timing"));
+    tabs->addTab(buildLineProgramEditor(&dialog, engine, false, outsideRules, finishHoldSec, otherHoldSec, slotMode),
                  tr("Outside timing"));
     layout->addWidget(tabs, 1);
     auto *box = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);

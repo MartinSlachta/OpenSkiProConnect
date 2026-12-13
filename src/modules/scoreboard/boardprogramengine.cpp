@@ -67,6 +67,21 @@ void BoardProgramEngine::setOutsideTimingRules(const QVector<BoardFieldRule> &ru
     m_outsideTimingRules = rules;
 }
 
+QString BoardProgramEngine::boardText(const BoardFieldRule &rule) const
+{
+    const QString text = resolveText(rule);
+    if (!m_digitsOnly)
+        return text;
+    QString out;
+    out.reserve(text.size());
+    for (const QChar c : text) {
+        if (c == QLatin1Char(':') || c == QLatin1Char('.') || c == QLatin1Char(','))
+            continue;
+        out.append(c >= QLatin1Char('0') && c <= QLatin1Char('9') ? c : QLatin1Char(' '));
+    }
+    return out;
+}
+
 void BoardProgramEngine::setUpdateRateFps(int fps)
 {
     m_updateRateFps = fps > 0 ? fps : 10;
@@ -216,6 +231,8 @@ QString BoardProgramEngine::resolveFieldText(const BoardFieldRule &rule) const
         return competitor->year > 0 ? QString::number(competitor->year) : QString();
     case BoardFieldRule::FieldName::Club:
         return competitor->club;
+    case BoardFieldRule::FieldName::Name:
+        return competitor->name;
     }
     return QString();
 }
@@ -228,6 +245,15 @@ QString BoardProgramEngine::resolveRunningTimeText(const BoardFieldRule &rule) c
     if (const auto *subject = onCourseSubjectFor(rule)) {
         const qint64 nowServerMs = QTime::currentTime().msecsSinceStartOfDay() + m_clockOffsetMs;
         const qint64 elapsedThisRun = nowServerMs - subject->startDtMs;
+        // a moment after an intermediate the time stands at the intermediate time, printed
+        // like a finish time (the precision of the event); Total: the total at it
+        if (subject->holdUntilDtMs >= 0 && nowServerMs >= subject->interDtMs && nowServerMs < subject->holdUntilDtMs) {
+            if (rule.runSelector != BoardFieldRule::RunSelector::Total)
+                return subject->interText;
+            if (!subject->interTotalText.isEmpty())
+                return subject->interTotalText;
+            return formatElapsed(subject->priorRunsTotalMs + subject->interMs, m_updateRateFps >= 10);
+        }
         const qint64 elapsedMs = rule.runSelector == BoardFieldRule::RunSelector::Total
             ? subject->priorRunsTotalMs + elapsedThisRun
             : elapsedThisRun;
@@ -307,7 +333,7 @@ QString BoardProgramEngine::resolveText(const BoardFieldRule &rule) const
     if (text.isEmpty())
         return text;
 
-    if (rule.contentStartChar > 0)
+    if (rule.contentStartChar > 0 && !m_rawText)
         text = rule.contentStartChar < text.size() ? text.mid(rule.contentStartChar) : QString();
 
     if (!text.isEmpty())
@@ -360,11 +386,14 @@ QString BoardProgramEngine::previewText(const BoardFieldRule &rule, bool *active
     if (!ruleActive)
         return QString();
 
+    if (m_rawText)
+        return boardText(rule);
+
     const int width = rule.endChar - rule.startChar + 1;
     if (width <= 0)
         return QString();
 
-    const QString content = resolveText(rule);
+    const QString content = boardText(rule);
     return rule.alignment == BoardFieldRule::Alignment::Scroll
         ? scrollText(rule, content, width)
         : fitField(content, width, rule.alignment == BoardFieldRule::Alignment::Left);
@@ -376,6 +405,38 @@ void BoardProgramEngine::recompute()
 
     const qint64 elapsedSinceFinishMs =
         m_finishSubject.valid ? QDateTime::currentMSecsSinceEpoch() - m_finishSubject.subjectSinceEpochMs : 0;
+
+    if (m_lastEmittedTiming != int(m_timingActive)) {
+        m_lastEmittedTiming = int(m_timingActive);
+        emit timingProgramChanged(m_timingActive);
+    }
+
+    if (m_rawText) {
+        QVector<RenderedField> fields;
+        for (const BoardFieldRule &rule : rules) {
+            const QString slot = rule.slot.trimmed();
+            if (slot.isEmpty())
+                continue;
+            const bool active = isRuleActive(rule, elapsedSinceFinishMs);
+            RenderedField *existing = nullptr;
+            for (RenderedField &f : fields) {
+                if (f.slot == slot) {
+                    existing = &f;
+                    break;
+                }
+            }
+            if (!existing) {
+                RenderedField rendered;
+                rendered.slot = slot;
+                fields.append(rendered);
+                existing = &fields.last();
+            }
+            if (active)
+                existing->text = boardText(rule);
+        }
+        emit fieldsChanged(fields);
+        return;
+    }
 
     // Keyed by (line, startChar, endChar) via linear scan - rule counts per
     // display are small, so this stays simple rather than hashing a tuple
@@ -390,7 +451,7 @@ void BoardProgramEngine::recompute()
         if (width <= 0)
             continue;
 
-        const QString content = resolveText(rule);
+        const QString content = boardText(rule);
         const QString fitted = rule.alignment == BoardFieldRule::Alignment::Scroll
             ? scrollText(rule, content, width)
             : fitField(content, width, rule.alignment == BoardFieldRule::Alignment::Left);

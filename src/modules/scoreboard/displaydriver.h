@@ -36,6 +36,9 @@ public slots:
     virtual void setActive(bool active) { Q_UNUSED(active); }
     // 1-3 - only meaningful if the driver's protocol has a brightness byte.
     virtual void setBrightness(int level) { Q_UNUSED(level); }
+    // The engine's active program (Timing / Outside-timing) - only drivers
+    // whose protocol names it (dispLedPanelJson) care.
+    virtual void setTimingProgram(bool timing) { Q_UNUSED(timing); }
 
 signals:
     void statusMessage(const QString &message);

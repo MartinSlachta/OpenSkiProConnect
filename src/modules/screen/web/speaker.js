@@ -127,7 +127,7 @@
 
   function tick() {
     var runs = document.querySelectorAll('.run[data-start]');
-    for (var i = 0; i < runs.length; i++) runs[i].textContent = S.runningText(Number(runs[i].getAttribute('data-start')));
+    for (var i = 0; i < runs.length; i++) runs[i].textContent = S.runningOf(runs[i]);
     document.getElementById('clock').textContent = S.clockText(S.config ? S.config.clock : 'device');
   }
 

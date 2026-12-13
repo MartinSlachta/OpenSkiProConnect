@@ -56,6 +56,11 @@ public:
     bool clockSynced() const { return m_clockSynced; }
     int utcOffsetMin() const { return m_utcOffsetMin; }
 
+    // How long the running time of the outputs (Scoreboard, Screen) stops at the time of an
+    // intermediate after its passage (0 = never stops). One setting for every output.
+    int interHoldMs() const { return m_interHoldMs; }
+    void setInterHoldMs(int ms);
+
     // Resources a module needs pushed after every change (subscribed on the API).
     void require(const QStringList& names);
 
@@ -69,6 +74,7 @@ Q_SIGNALS:
     void competitorEvent(const QJsonObject& data);
     void resourceChanged(const QString& name);
     void clockChanged();
+    void interHoldChanged();
 
 private:
     void setClock(const QJsonObject& clock);
@@ -87,4 +93,5 @@ private:
     qint64 m_clockOffsetMs = 0;
     bool m_clockSynced = false;
     int m_utcOffsetMin = 0;
+    int m_interHoldMs = 3000;
 };

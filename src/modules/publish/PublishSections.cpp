@@ -149,7 +149,8 @@ QJsonObject row(const QJsonObject& r, const Fields& fields, List list, int run, 
             out.insert(QStringLiteral("gap"), g);
     }
 
-    if (ranked && status.isEmpty()) {
+    // on start and on course: the ranks in the groups after the runs before (Connect 0.8.1)
+    if ((ranked || list == List::OnStart || list == List::OnCourse) && status.isEmpty()) {
         const QJsonObject ranks = r.value(QStringLiteral("groupRanks")).toObject();
         const QJsonObject gaps = r.value(QStringLiteral("groupGaps")).toObject();
         QJsonObject groups;
@@ -181,6 +182,10 @@ QJsonObject row(const QJsonObject& r, const Fields& fields, List list, int run, 
     if (list == List::OnCourse) {
         if (r.contains(QStringLiteral("startDayMs")))
             out.insert(QStringLiteral("startDayMs"), r.value(QStringLiteral("startDayMs")).toInteger());
+        // run 2+ of a total-of-runs race: the page runs the total (this + the running time);
+        // the intermediate below is then the total at it
+        if (r.contains(QStringLiteral("liveOffsetMs")))
+            out.insert(QStringLiteral("totalBeforeMs"), r.value(QStringLiteral("liveOffsetMs")).toInteger());
         for (int n = 3; n >= 1; --n) { // the last intermediate passed
             const QString t = str(r, QStringLiteral("inter%1").arg(n));
             if (t.isEmpty())
@@ -192,6 +197,19 @@ QJsonObject row(const QJsonObject& r, const Fields& fields, List list, int run, 
             const QString g = gap(str(r, QStringLiteral("inter%1Gap").arg(n)));
             if (!g.isEmpty())
                 in.insert(QStringLiteral("gap"), g);
+            // rank and gap of the intermediate inside each output group (OpenSkiPro2 0.9.3)
+            const QJsonObject ranks = r.value(QStringLiteral("inter%1GroupRanks").arg(n)).toObject();
+            const QJsonObject gaps = r.value(QStringLiteral("inter%1GroupGaps").arg(n)).toObject();
+            QJsonObject groups;
+            for (auto it = ranks.begin(); it != ranks.end(); ++it) {
+                QJsonObject og{ { QStringLiteral("rank"), it.value().toString() } };
+                const QString gg = gap(gaps.value(it.key()).toString());
+                if (!gg.isEmpty())
+                    og.insert(QStringLiteral("gap"), gg);
+                groups.insert(it.key(), og);
+            }
+            if (!groups.isEmpty())
+                in.insert(QStringLiteral("groups"), groups);
             out.insert(QStringLiteral("inter"), in);
             break;
         }

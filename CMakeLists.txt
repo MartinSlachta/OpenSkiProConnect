@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
 
-project(OpenSkiProConnect VERSION 0.6.4 LANGUAGES CXX)
+project(OpenSkiProConnect VERSION 0.10.1 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -41,6 +41,8 @@ add_library(osc_scoreboard STATIC
     src/modules/scoreboard/displaydriver.h
     src/modules/scoreboard/dispvolaboardprodriver.h  src/modules/scoreboard/dispvolaboardprodriver.cpp
     src/modules/scoreboard/dispthdis08driver.h       src/modules/scoreboard/dispthdis08driver.cpp
+    src/modules/scoreboard/disphl960driver.h         src/modules/scoreboard/disphl960driver.cpp
+    src/modules/scoreboard/displedpaneljsondriver.h  src/modules/scoreboard/displedpaneljsondriver.cpp
     src/modules/scoreboard/displayconfig.h           src/modules/scoreboard/displayconfig.cpp
     src/modules/scoreboard/ScoreboardModule.h        src/modules/scoreboard/ScoreboardModule.cpp
 )

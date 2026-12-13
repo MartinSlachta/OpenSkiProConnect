@@ -186,7 +186,7 @@
   // Running times and the clock, 10 times a second, without drawing again.
   function tick() {
     var runs = canvas.querySelectorAll('.run[data-start]');
-    for (var i = 0; i < runs.length; i++) runs[i].textContent = S.runningText(Number(runs[i].getAttribute('data-start')));
+    for (var i = 0; i < runs.length; i++) runs[i].textContent = S.runningOf(runs[i]);
     var clocks = canvas.querySelectorAll('[data-clock]');
     for (var k = 0; k < clocks.length; k++) clocks[k].textContent = S.clockText(S.config ? S.config.clock : 'device');
   }

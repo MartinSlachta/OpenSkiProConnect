@@ -24,6 +24,7 @@
 #include <QPushButton>
 #include <QScrollArea>
 #include <QSettings>
+#include <QSignalBlocker>
 #include <QSpinBox>
 #include <QSplitter>
 #include <QStackedWidget>
@@ -79,6 +80,7 @@ MainWindow::MainWindow(QWidget* parent)
     tick->start(500);
 
     QSettings& s = Profile::settings();
+    m_model->setInterHoldMs(s.value(QStringLiteral("display/interHoldSeconds"), 3).toInt() * 1000);
     m_host->setText(s.value(QStringLiteral("connection/host"), QStringLiteral("localhost")).toString());
     m_port->setValue(s.value(QStringLiteral("connection/port"), 8080).toInt());
     for (Module* m : m_modules)
@@ -258,6 +260,23 @@ QWidget* MainWindow::buildConnectionPage()
     cf.setBold(true);
     m_clock->setFont(cf);
     form->addRow(tr("Timing device :"), m_clock);
+    // Scoreboard and Screen: the running time stops at an intermediate for a moment
+    auto* hold = new QSpinBox(page);
+    hold->setRange(0, 30);
+    hold->setSuffix(tr(" s"));
+    hold->setSpecialValueText(tr("never"));
+    hold->setValue(m_model->interHoldMs() / 1000);
+    hold->setToolTip(tr("After an intermediate the running time on the scoreboards and screens shows the "
+                        "intermediate time for this long, then runs on (0 = it never stops)."));
+    connect(hold, &QSpinBox::valueChanged, this, [this](int sec) {
+        m_model->setInterHoldMs(sec * 1000);
+        saveSettings();
+    });
+    connect(m_model, &RaceModel::interHoldChanged, hold, [this, hold] {
+        const QSignalBlocker block(hold); // loaded from the profile: nothing to save
+        hold->setValue(m_model->interHoldMs() / 1000);
+    });
+    form->addRow(tr("Stop at intermediate :"), hold);
     lay->addLayout(form);
 
     auto* info = UiHelpers::infoBox(page);
@@ -362,6 +381,7 @@ void MainWindow::saveSettings()
     QSettings& s = Profile::settings();
     s.setValue(QStringLiteral("connection/host"), m_host->text().trimmed());
     s.setValue(QStringLiteral("connection/port"), m_port->value());
+    s.setValue(QStringLiteral("display/interHoldSeconds"), m_model->interHoldMs() / 1000);
     s.setValue(QStringLiteral("connection/connected"), m_client->isStarted());
     for (Module* m : m_modules)
         s.setValue(QStringLiteral("modules/%1").arg(m->id()), m->isRunning());

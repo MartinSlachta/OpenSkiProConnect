@@ -13,6 +13,8 @@ struct CompetitorRef
     int bib = 0;
     QString firstName;
     QString lastName;
+    // "LASTNAME First" as OpenSkiPro2 builds it (API field "name")
+    QString name;
     QString category;
     QString nation;
     QString club;
@@ -57,7 +59,7 @@ struct BoardFieldRule
     // everything else renders blank there.
     enum class Scope { OnStart, OnCourse, OnFinish, LastFinish };
     enum class ContentType { Field, RunningTime, Rank, StatusText, Date, DayTime, Text };
-    enum class FieldName { Bib, Category, FirstName, LastName, Nation, Sex, Year, Club };
+    enum class FieldName { Bib, Category, FirstName, LastName, Nation, Sex, Year, Club, Name };
     // Which run's value to use for RunningTime/Rank/StatusText - Total (the
     // overall/cumulative value) or ThisRun (the specific run that's
     // current/just finished).
@@ -69,6 +71,10 @@ struct BoardFieldRule
     int startChar = 1;
     int endChar = 8;
     Alignment alignment = Alignment::Right;
+    // Named area of a "LED panel (JSON)" board (dispLedPanelJson) - used
+    // instead of line/startChar/endChar/alignment by that driver; any name,
+    // the LED panel binds its own area to it. Ignored by the other drivers.
+    QString slot;
 
     Scope scope = Scope::OnCourse;
     ContentType contentType = ContentType::Field;

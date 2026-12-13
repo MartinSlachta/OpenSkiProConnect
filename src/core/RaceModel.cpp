@@ -163,3 +163,12 @@ QString RaceModel::rankIn(const QString& ranking, int bib, bool group) const
             return QString::number(v.toObject().value(QStringLiteral("rank")).toInt());
     return QString();
 }
+
+void RaceModel::setInterHoldMs(int ms)
+{
+    ms = qMax(0, ms);
+    if (ms == m_interHoldMs)
+        return;
+    m_interHoldMs = ms;
+    Q_EMIT interHoldChanged();
+}

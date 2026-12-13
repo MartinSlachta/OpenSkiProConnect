@@ -34,6 +34,7 @@ const QVector<QPair<BoardFieldRule::FieldName, QString>> kFieldNameKeys = {
     {BoardFieldRule::FieldName::Sex, QStringLiteral("sex")},
     {BoardFieldRule::FieldName::Year, QStringLiteral("year")},
     {BoardFieldRule::FieldName::Club, QStringLiteral("club")},
+    {BoardFieldRule::FieldName::Name, QStringLiteral("name")},
 };
 
 const QVector<QPair<BoardFieldRule::RunSelector, QString>> kRunSelectorKeys = {
@@ -83,6 +84,8 @@ QJsonObject BoardFieldRule::toJsonObject() const
     obj[QStringLiteral("startChar")] = startChar;
     obj[QStringLiteral("endChar")] = endChar;
     obj[QStringLiteral("alignment")] = keyFor(kAlignmentKeys, alignment);
+    if (!slot.isEmpty())
+        obj[QStringLiteral("slot")] = slot;
     obj[QStringLiteral("scope")] = keyFor(kScopeKeys, scope);
     obj[QStringLiteral("contentType")] = keyFor(kContentTypeKeys, contentType);
     obj[QStringLiteral("fieldName")] = keyFor(kFieldNameKeys, fieldName);
@@ -107,6 +110,7 @@ BoardFieldRule BoardFieldRule::fromJsonObject(const QJsonObject &obj)
     rule.endChar = obj.value(QStringLiteral("endChar")).toInt(8);
     rule.alignment =
         enumFor(kAlignmentKeys, obj.value(QStringLiteral("alignment")).toString(), Alignment::Right);
+    rule.slot = obj.value(QStringLiteral("slot")).toString();
     rule.contentType =
         enumFor(kContentTypeKeys, obj.value(QStringLiteral("contentType")).toString(), ContentType::Field);
     rule.fieldName = enumFor(kFieldNameKeys, obj.value(QStringLiteral("fieldName")).toString(), FieldName::Bib);
@@ -224,6 +228,8 @@ QString fieldNameLabel(BoardFieldRule::FieldName field)
         return QStringLiteral("Year");
     case BoardFieldRule::FieldName::Club:
         return QStringLiteral("Club");
+    case BoardFieldRule::FieldName::Name:
+        return QStringLiteral("Name (LAST First)");
     }
     return QString();
 }

@@ -48,6 +48,7 @@ ScreenData::ScreenData(RaceModel* model, QObject* parent)
     connect(model, &RaceModel::statusChanged, this, &ScreenData::schedule);
     connect(model, &RaceModel::connectedChanged, this, &ScreenData::schedule);
     connect(model, &RaceModel::restarted, this, &ScreenData::schedule);
+    connect(model, &RaceModel::interHoldChanged, this, &ScreenData::schedule);
     connect(model, &RaceModel::eventChanged, this, &ScreenData::requireResources);
     requireResources();
     rebuild();
@@ -347,16 +348,47 @@ QJsonArray ScreenData::liveRows(const QString& list) const
         for (auto it = before.begin(); it != before.end(); ++it)
             if (it.key().startsWith(QLatin1String("run")) && it.key() != QLatin1String("runTime") && it.key() != QLatin1String("runRank"))
                 row.insert(it.key(), it.value());
+        // next to start and on course: the ranks in the groups after the runs before
+        if (list != QLatin1String("finished"))
+            for (const char* k : { "groupRanks", "groupGaps" })
+                if (before.contains(QLatin1String(k)))
+                    row.insert(QLatin1String(k), before.value(QLatin1String(k)));
         if (e.contains(QStringLiteral("startDayMs")) && e.value(QStringLiteral("startDayMs")).isDouble())
             row.insert(QStringLiteral("startDayMs"), e.value(QStringLiteral("startDayMs")).toInteger());
-        QString lastGap;
+        // the intermediates: in run 2+ of a total-of-runs race the totals at them
+        // (inter[].total, OpenSkiPro2 0.10.0), else the times of the run
+        QString lastGap, lastRank, lastGroupRank, lastGroupGap;
+        qint64 lastInterDayMs = -1;
+        const QJsonArray firstGroup = row.value(QStringLiteral("groups")).toArray();
+        const QString groupKey = firstGroup.isEmpty() ? QString() : QString::number(firstGroup.first().toInt());
         for (const auto& iv : e.value(QStringLiteral("inter")).toArray()) {
             const QJsonObject in = iv.toObject();
+            const QJsonObject shown = in.value(QStringLiteral("total")).isObject() ? in.value(QStringLiteral("total")).toObject() : in;
             const QString key = QStringLiteral("inter%1").arg(in.value(QStringLiteral("point")).toInt());
-            row.insert(key, str(in, "time"));
-            row.insert(key + QStringLiteral("Gap"), str(in, "gap"));
-            row.insert(key + QStringLiteral("Rank"), str(in, "rank"));
-            lastGap = str(in, "gap");
+            row.insert(key, str(shown, "time"));
+            row.insert(key + QStringLiteral("Gap"), str(shown, "gap"));
+            row.insert(key + QStringLiteral("Rank"), str(shown, "rank"));
+            QJsonObject ranks, gaps;
+            if (shown.contains(QStringLiteral("groupRanks"))) { // OpenSkiPro2 0.9.3
+                groupRanksOf(shown.value(QStringLiteral("groupRanks")).toArray(), &ranks, &gaps);
+                row.insert(key + QStringLiteral("GroupRanks"), ranks);
+                row.insert(key + QStringLiteral("GroupGaps"), gaps);
+            }
+            lastGap = str(shown, "gap");
+            lastRank = str(shown, "rank");
+            lastGroupRank = ranks.value(groupKey).toString();
+            lastGroupGap = gaps.value(groupKey).toString();
+            // the running time stops at the last intermediate for a moment (RaceModel::interHoldMs):
+            // holdText where the total runs, holdRunText in the column of the run
+            const qint64 dayMs = in.value(QStringLiteral("dayMs")).toInteger(-1);
+            if (list == QLatin1String("onCourse") && m_model->interHoldMs() > 0 && dayMs >= 0 && dayMs > lastInterDayMs
+                && !str(in, "time").isEmpty()) {
+                lastInterDayMs = dayMs;
+                row.insert(QStringLiteral("holdFromDayMs"), dayMs);
+                row.insert(QStringLiteral("holdToDayMs"), dayMs + m_model->interHoldMs());
+                row.insert(QStringLiteral("holdText"), str(shown, "time"));
+                row.insert(QStringLiteral("holdRunText"), str(in, "time"));
+            }
         }
         const QJsonObject prev = e.value(QStringLiteral("previous")).toObject();
         if (list == QLatin1String("onStart")) {
@@ -367,9 +399,23 @@ QJsonArray ScreenData::liveRows(const QString& list) const
             }
         } else if (list == QLatin1String("onCourse")) {
             // the fields where the page runs the time: the first of them in the columns
-            row.insert(QStringLiteral("live"), run > 1 ? QJsonArray{ QStringLiteral("runTime"), QStringLiteral("run%1").arg(run), QStringLiteral("time") }
-                                                     : QJsonArray{ QStringLiteral("time"), QStringLiteral("run1"), QStringLiteral("runTime") });
+            // run 2+ of a total-of-runs race: the total runs in the time (the total before the run
+            // + the running time), else the time of the run under the current run
+            const bool total = run > 1 && m_totalOfRuns && prev.value(QStringLiteral("timeMs")).isDouble();
+            if (total) {
+                row.insert(QStringLiteral("live"), QJsonArray{ QStringLiteral("time"), QStringLiteral("runTime"), QStringLiteral("run%1").arg(run) });
+                row.insert(QStringLiteral("liveOffsetMs"), prev.value(QStringLiteral("timeMs")).toInteger());
+            } else {
+                row.insert(QStringLiteral("live"), run > 1 ? QJsonArray{ QStringLiteral("runTime"), QStringLiteral("run%1").arg(run), QStringLiteral("time") }
+                                                         : QJsonArray{ QStringLiteral("time"), QStringLiteral("run1"), QStringLiteral("runTime") });
+            }
+            // rank and gap of the last intermediate (in the first output group too)
             row.insert(QStringLiteral("gap"), lastGap);
+            row.insert(QStringLiteral("rank"), lastRank);
+            if (!lastGroupRank.isEmpty()) {
+                row.insert(QStringLiteral("groupRank"), lastGroupRank);
+                row.insert(QStringLiteral("groupGap"), lastGroupGap);
+            }
         } else if (list == QLatin1String("finished")) {
             const QJsonObject thisRun = e.value(QStringLiteral("thisRun")).toObject();
             const QJsonObject total = e.value(QStringLiteral("total")).toObject();
@@ -418,6 +464,7 @@ void ScreenData::rebuild()
     const QJsonObject general = ev.value(QStringLiteral("general")).toObject();
     const QJsonObject type = ev.value(QStringLiteral("type")).toObject();
     m_precision = type.value(QStringLiteral("precision")).toInt(2);
+    m_totalOfRuns = type.value(QStringLiteral("finalRanking")).toString(QStringLiteral("totalOfRuns")) == QLatin1String("totalOfRuns");
     const int run = currentRun();
 
     QJsonObject groups;

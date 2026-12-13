@@ -76,14 +76,30 @@ var Screen = (function () {
     return S.clockMs + (now() - S.clockAt);
   };
 
-  // Running time truncated to tenths (never rounded): "1:02.3".
-  S.runningText = function (startDayMs) {
+  // Running time truncated to tenths (never rounded): "1:02.3"; offsetMs is added (the total
+  // before the run); a moment after an intermediate the time of the intermediate
+  // (hold = [fromDayMs, toDayMs, text]).
+  S.runningText = function (startDayMs, hold, offsetMs) {
     var dev = S.deviceNow();
     if (dev === null || startDayMs === undefined || startDayMs === null) return '';
+    if (hold && dev >= hold[0] && dev < hold[1]) return hold[2];
     var ms = dev - startDayMs;
     if (ms < 0) ms += 86400000;
+    ms += offsetMs || 0;
     var t = Math.floor(ms / 100), s = Math.floor(t / 10), m = Math.floor(s / 60);
     return (m > 0 ? m + ':' + pad(s % 60) : String(s)) + '.' + (t % 10);
+  };
+
+  // The hold of a running time from its data-hold attribute ("from|to|text").
+  S.holdOf = function (attr) {
+    if (!attr) return null;
+    var p = String(attr).split('|');
+    return [Number(p[0]), Number(p[1]), p.slice(2).join('|')];
+  };
+  // Text of a running time element (board / speaker tick).
+  S.runningOf = function (el) {
+    return S.runningText(Number(el.getAttribute('data-start')), S.holdOf(el.getAttribute('data-hold')),
+      Number(el.getAttribute('data-offset') || 0));
   };
 
   S.clockText = function (kind) {
@@ -154,7 +170,13 @@ var Screen = (function () {
       return flag + '<span>' + S.esc(v) + '</span>';
     } else if (opt.live === f && row.startDayMs !== undefined) {
       // on course: the running time
-      return '<span class="run" data-start="' + row.startDayMs + '">' + S.runningText(row.startDayMs) + '</span>';
+      // the total runs in the time (row.liveOffsetMs), the time of the run in a run column
+      var offset = f === 'time' ? (row.liveOffsetMs || 0) : 0;
+      var text = f === 'time' || !row.holdRunText ? row.holdText : row.holdRunText;
+      var holdAttr = text ? row.holdFromDayMs + '|' + row.holdToDayMs + '|' + text : null;
+      return '<span class="run" data-start="' + row.startDayMs + '"' + (offset ? ' data-offset="' + offset + '"' : '') +
+        (holdAttr ? ' data-hold="' + S.esc(holdAttr) + '"' : '') + '>' +
+        S.runningText(row.startDayMs, S.holdOf(holdAttr), offset) + '</span>';
     } else if (GAPS[f]) {
       if (v && /^[0-9]/.test(v)) v = '+' + v; // not the reason (gate) of a DSQ
     }

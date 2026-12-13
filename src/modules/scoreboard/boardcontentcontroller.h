@@ -41,6 +41,13 @@ public:
         CompetitorRef competitor;
         qint64 startDtMs = 0;        // current run's start, time of day of the timing device
         qint64 priorRunsTotalMs = 0; // total of the earlier runs (total-of-runs race only)
+        // The last intermediate passed: the running time stops at its time (interMs) from
+        // its passage (interDtMs) until holdUntilDtMs (RaceModel::interHoldMs()).
+        qint64 interMs = -1;
+        qint64 interDtMs = -1;
+        qint64 holdUntilDtMs = -1;
+        QString interText;      // the intermediate time as OpenSkiPro2 prints it ("21.50")
+        QString interTotalText; // the total at it (run 2+ of a total-of-runs race), else empty
         // The ranking before this run (one entry, empty in the first run): the
         // only rank an on-course racer has.
         QVector<RunInfo> priorRuns;
